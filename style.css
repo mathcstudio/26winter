@@ -292,6 +292,13 @@ h2.group { margin: 14px 0 8px; }
   font-size: 14px; z-index: 10; max-width: calc(100vw - 32px); text-align: center;
 }
 
+/* 매물 보기의 상태 고르기: 여섯 개가 한눈에 보이도록 3칸씩 */
+.statusgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; }
+.statusgrid .chip { padding: 0 4px; }
+.moneyhint { display: block; min-height: 18px; font-size: 13px; color: var(--accent); margin-top: 4px; }
+.moneyhint:empty { min-height: 0; margin: 0; }
+.empty .btn { display: flex; width: 100%; max-width: 280px; margin: 16px auto 0; }
+
 /* 계약 준비 */
 .progress { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 12px 0 0; }
 .progress i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 4px; transition: width .2s; }

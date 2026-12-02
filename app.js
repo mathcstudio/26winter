@@ -211,8 +211,42 @@
     try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
     state.session = null;
     state.loaded = false;
-    location.hash = '';
+    go('');
     render();
+  }
+
+  /* ---------- 이동 ---------- */
+
+  // 앱 안에서 지나온 화면들. 뒤로 버튼은 실제로 왔던 화면으로 돌아갑니다.
+  var navStack = [location.hash];
+  var replacing = false;
+
+  /** 저장·삭제 뒤처럼 지금 화면을 다른 화면으로 바꿀 때 (뒤로 가기 기록에 남기지 않음) */
+  function go(hash) {
+    hash = '#' + String(hash || '').replace(/^#/, '');
+    if (hash === '#') hash = '';
+    if (hash === location.hash) { render(); return; }
+    // 바로 전 화면으로 돌아가는 경우(예: 수정 → 저장 → 매물 보기)는 기록을 겹치지 않게 뒤로 갑니다.
+    if (navStack.length > 1 && navStack[navStack.length - 2] === hash) { history.back(); return; }
+    replacing = true;
+    location.replace(location.pathname + location.search + (hash || '#'));
+  }
+
+  function onHashChange() {
+    var cur = location.hash === '#' ? '' : location.hash;
+    if (replacing) navStack[navStack.length - 1] = cur;
+    else if (navStack.length > 1 && navStack[navStack.length - 2] === cur) navStack.pop();
+    else navStack.push(cur);
+    replacing = false;
+    render();
+  }
+
+  /** 저장하는 동안 버튼 글자를 바꾸고, 되돌리는 함수를 돌려줍니다. */
+  function busy(btn) {
+    var text = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '저장 중…';
+    return function () { btn.disabled = false; btn.textContent = text; };
   }
 
   /* ---------- 서버 통신 ---------- */
@@ -444,7 +478,7 @@
 
   /** 안쪽 화면의 윗줄: 뒤로 가기 + 제목 + (오른쪽 버튼) */
   function header(title, backHref, right) {
-    return '<div class="topbar"><a class="iconbtn" href="' + backHref + '" aria-label="뒤로">' + icon('back') + '</a>' +
+    return '<div class="topbar"><a class="iconbtn" data-back href="' + backHref + '" aria-label="뒤로">' + icon('back') + '</a>' +
       (title ? '<h1>' + esc(title) + '</h1>' : '<span class="grow"></span>') + (right || '') + '</div>';
   }
 
@@ -646,13 +680,14 @@
     var active = state.listings.filter(function (l) { return !isDropped(l); }).length;
     var planned = plannedListings().length;
     var empty = !state.listings.length
-      ? '<div class="empty">아직 매물이 없어요.<br>아래 <b>＋</b> 버튼을 눌러 네이버 부동산 내용을 붙여넣어 보세요.</div>'
+      ? '<div class="empty">아직 매물이 없어요.<br>네이버 부동산 매물 화면의 글자를 복사해 두고 시작해 보세요.' +
+        '<a class="btn primary" href="#new" style="margin-top:16px">첫 매물 추가하기</a></div>'
       : (!cards && !dropped.length ? '<div class="empty">조건에 맞는 매물이 없어요.</div>' : '');
 
     app.innerHTML =
       bigTitle('우리 집 찾기', state.listings.length ? '보는 중 ' + active + '곳' + (planned ? ' · 임장 예정 ' + planned + '건' : '') : '') +
       (DEMO ? '<div class="banner">체험 모드: 이 브라우저에만 저장됩니다.</div>' : '') +
-      regionChips +
+      (state.listings.length ? regionChips : '') +
       (state.listings.length ? '<div class="toolbar"><select id="status" aria-label="상태">' + statusOptions + '</select>' +
         '<select id="sort" aria-label="정렬">' + sortOptions + '</select></div>' : '') +
       cards + empty + droppedHtml +
@@ -708,7 +743,7 @@
 
   function renderView(id) {
     var l = byId(state.listings, id);
-    if (!l) { location.hash = ''; return; }
+    if (!l) { go(''); return; }
     var agent = agentOf(l);
     var visits = visitsOf(id);
     var status = l.status || '관심';
@@ -774,7 +809,7 @@
       ([region, l.address].filter(Boolean).length ? '<div class="meta">' + esc([region, l.address].filter(Boolean).join(' · ')) + '</div>' : '') +
       '<h1>' + esc(titleOf(l)) + '</h1>' +
       '<div class="bigprice">' + esc(priceText(l)) + '</div></div>' +
-      '<div class="chips" id="status-chips" aria-label="상태">' + STATUSES.map(function (s) {
+      '<div class="statusgrid" id="status-chips" aria-label="상태">' + STATUSES.map(function (s) {
         return '<button type="button" class="chip' + (status === s ? ' on' : '') + '" data-status="' + s + '"' + (status === s ? ' aria-pressed="true"' : '') + '>' + s + '</button>';
       }).join('') + '</div>' +
       planCard + contractCard +
@@ -796,13 +831,18 @@
       chip.addEventListener('click', function () {
         var next = chip.dataset.status;
         if (next === status) return;
+        // 서버 응답을 기다리지 않고 바로 바꾸고, 실패하면 되돌립니다.
+        l.status = next;
+        renderView(id);
+        var planEl = document.getElementById('plan');
+        if (planEl && !planEl.value) planEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
         api('setStatus', { id: id, status: next }).then(function () {
-          l.status = next;
-          renderView(id);
           toast('상태: ' + next);
-          var planEl = document.getElementById('plan');
-          if (planEl && !planEl.value) planEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        }).catch(handleError);
+        }).catch(function (err) {
+          l.status = status;
+          if (location.hash === '#view/' + encodeURIComponent(id)) renderView(id);
+          handleError(err);
+        });
       });
     });
 
@@ -853,7 +893,7 @@
 
   function renderListingForm(id) {
     var existing = id ? byId(state.listings, id) : null;
-    if (id && !existing) { location.hash = ''; return; }
+    if (id && !existing) { go(''); return; }
     var listing = existing ? Object.assign({}, existing) : { status: '관심', tradeType: '전세' };
     var agent = existing ? Object.assign({}, agentOf(existing) || {}) : {};
     if (!listing.region) listing.region = detectRegion(listing);
@@ -875,6 +915,15 @@
       '</form>';
 
     var form = document.getElementById('form');
+
+    // 보증금을 만원 단위로 적으면 옆에 '3억 5,000'처럼 풀어서 보여 줍니다.
+    var depInput = form.elements['l.deposit'];
+    var depHint = document.createElement('small');
+    depHint.className = 'moneyhint';
+    depInput.parentNode.appendChild(depHint);
+    function showMoney() { depHint.textContent = depInput.value ? formatMoney(depInput.value) || '' : ''; }
+    depInput.addEventListener('input', showMoney);
+    showMoney();
 
     function applyParsed() {
       var text = document.getElementById('paste').value;
@@ -903,6 +952,7 @@
       ['l.name', 'l.deposit'].forEach(function (name) {
         if (!form.elements[name].value) form.elements[name].closest('.field').classList.add('missing');
       });
+      showMoney();
       var result = document.getElementById('parse-result');
       result.classList.toggle('ok', !!filled);
       result.textContent = filled
@@ -929,15 +979,15 @@
       data.l.rawText = rawText;
       if (existing) data.l.id = existing.id;
       var btn = form.querySelector('button[type=submit]');
-      btn.disabled = true;
+      var done = busy(btn);
       api('saveListing', { listing: data.l, agent: data.a }).then(function (res) {
         var lost = data.l.region && res && res.listing && res.listing.region !== data.l.region;
         var savedId = res && res.listing && res.listing.id;
         return loadData().then(function () { return { lost: lost, id: savedId }; });
       }).then(function (r) {
         toast(r.lost ? '저장했지만 지역은 서버에 남지 않았습니다. Code.gs를 새 버전으로 바꿔 주세요.' : '저장했어요.');
-        location.hash = r.id ? 'view/' + encodeURIComponent(r.id) : '';
-      }).catch(function (err) { btn.disabled = false; handleError(err); });
+        go(r.id ? 'view/' + encodeURIComponent(r.id) : '');
+      }).catch(function (err) { done(); handleError(err); });
     });
 
     if (existing) {
@@ -946,7 +996,7 @@
         if (!confirm('이 매물을 삭제할까요?' + extra + ' 되돌릴 수 없습니다.')) return;
         api('deleteListing', { id: existing.id }).then(loadData).then(function () {
           toast('삭제했어요.');
-          location.hash = '';
+          go('');
         }).catch(handleError);
       });
     }
@@ -1048,7 +1098,7 @@
 
   function renderContract(id) {
     var l = byId(state.listings, id);
-    if (!l) { location.hash = ''; return; }
+    if (!l) { go(''); return; }
     var c = contractOf(l);
     var back = '#view/' + encodeURIComponent(id);
 
@@ -1139,7 +1189,7 @@
 
   function renderVisitForm(listingId, visitId) {
     var listing = byId(state.listings, listingId);
-    if (!listing) { location.hash = ''; return; }
+    if (!listing) { go(''); return; }
     var existing = visitId && visitId !== 'new' ? byId(state.visits, visitId) : null;
     var v = existing ? Object.assign({}, existing) : { visitedAt: nowLocal() };
     var back = '#view/' + encodeURIComponent(listingId);
@@ -1187,11 +1237,11 @@
       visit.listingId = listingId;
       if (existing) visit.id = existing.id;
       var btn = form.querySelector('button[type=submit]');
-      btn.disabled = true;
+      var done = busy(btn);
       api('saveVisit', { visit: visit }).then(loadData).then(function () {
         toast('임장 기록을 저장했어요.');
-        location.hash = back;
-      }).catch(function (err) { btn.disabled = false; handleError(err); });
+        go(back);
+      }).catch(function (err) { done(); handleError(err); });
     });
 
     if (existing) {
@@ -1199,7 +1249,7 @@
         if (!confirm('이 임장 기록을 삭제할까요? 되돌릴 수 없습니다.')) return;
         api('deleteVisit', { id: existing.id }).then(loadData).then(function () {
           toast('삭제했어요.');
-          location.hash = back;
+          go(back);
         }).catch(handleError);
       });
     }
@@ -1237,7 +1287,7 @@
 
   function renderAgentForm(id) {
     var agent = byId(state.agents, id);
-    if (!agent) { location.hash = 'agents'; return; }
+    if (!agent) { go('agents'); return; }
     var a = Object.assign({}, agent);
     var G = function (key, label, opts) { return field('g', a, key, label, opts); };
     var mine = listingsOfAgent(id);
@@ -1271,11 +1321,11 @@
       var data = readForm(form).g;
       data.id = id;
       var btn = form.querySelector('button[type=submit]');
-      btn.disabled = true;
+      var done = busy(btn);
       api('saveAgent', { agent: data }).then(loadData).then(function () {
         toast('저장했어요.');
-        location.hash = 'agents';
-      }).catch(function (err) { btn.disabled = false; handleError(err); });
+        go('agents');
+      }).catch(function (err) { done(); handleError(err); });
     });
   }
 
@@ -1394,12 +1444,12 @@
       var hidden = [];
       boxes.forEach(function (b) { if (!b.checked) hidden.push(b.name); });
       var btn = form.querySelector('button[type=submit]');
-      btn.disabled = true;
+      var done = busy(btn);
       api('saveSettings', { settings: { hidden: hidden, regions: state.settings.regions } }).then(function (saved) {
         state.settings.hidden = (saved && saved.hidden) || hidden;
         toast('입력 항목을 저장했어요.');
-        location.hash = 'settings';
-      }).catch(function (err) { btn.disabled = false; handleError(err); });
+        go('settings');
+      }).catch(function (err) { done(); handleError(err); });
     });
   }
 
@@ -1430,6 +1480,11 @@
     else renderList();
   }
 
-  window.addEventListener('hashchange', render);
+  window.addEventListener('hashchange', onHashChange);
+  // 뒤로 버튼: 앱 안에서 왔으면 브라우저 뒤로 가기, 바로 들어왔으면 정해진 화면으로
+  app.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a.iconbtn[data-back]');
+    if (a && navStack.length > 1) { e.preventDefault(); history.back(); }
+  });
   render();
 })();
