@@ -215,6 +215,37 @@
     render();
   }
 
+  /* ---------- 앱 설치 ---------- */
+
+  // 크롬이 '설치할 수 있다'고 알려 주면 받아 두었다가 설정의 버튼으로 띄웁니다.
+  var installPrompt = null;
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    installPrompt = e;
+    if (location.hash === '#settings') render();
+  });
+  window.addEventListener('appinstalled', function () {
+    installPrompt = null;
+    toast('홈 화면에 설치했어요.');
+    if (location.hash === '#settings') render();
+  });
+
+  function isInstalled() {
+    return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  }
+
+  function installCardHtml() {
+    if (isInstalled()) return '';
+    var ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+    return '<div class="card"><h2>휴대폰에 앱으로 설치</h2>' +
+      '<p class="hint" style="margin:0 0 12px">홈 화면 아이콘으로 바로 열리고, 주소창 없이 앱처럼 보여요.</p>' +
+      (installPrompt ? '<button class="btn primary" id="install">설치하기</button>' :
+        '<p class="hint" style="margin:0">' + (ios
+          ? '사파리 아래쪽 공유 버튼 → <b>홈 화면에 추가</b>를 누르세요.'
+          : '크롬 오른쪽 위 ⋮ 메뉴 → <b>앱 설치</b>(또는 <b>홈 화면에 추가</b>)를 누르세요.') + '</p>') +
+      '</div>';
+  }
+
   /* ---------- 이동 ---------- */
 
   // 앱 안에서 지나온 화면들. 뒤로 버튼은 실제로 왔던 화면으로 돌아갑니다.
@@ -1334,6 +1365,7 @@
   function renderSettings() {
     app.innerHTML =
       bigTitle('설정') +
+      installCardHtml() +
       '<div class="card"><h2>입력 항목</h2>' +
       '<p class="hint" style="margin:0 0 12px">매물과 임장 기록에서 쓸 항목만 골라 화면을 줄일 수 있습니다. 지금 ' + state.settings.hidden.length + '개를 숨기고 있습니다.</p>' +
       '<a class="btn" href="#fields" style="text-decoration:none">입력 항목 선택</a></div>' +
@@ -1356,6 +1388,13 @@
       tabbar('settings');
 
     document.getElementById('logout').addEventListener('click', logout);
+    var installBtn = document.getElementById('install');
+    if (installBtn) installBtn.addEventListener('click', function () {
+      var ev = installPrompt;
+      if (!ev) return;
+      ev.prompt();
+      ev.userChoice.then(function () { installPrompt = null; render(); });
+    });
 
     function saveRegions(regions, msg) {
       api('saveSettings', { settings: { hidden: state.settings.hidden, regions: regions } }).then(function (saved) {
