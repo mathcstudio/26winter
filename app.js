@@ -301,6 +301,11 @@
       if (oldAgent) Object.assign(oldAgent, req.agent, { id: oldAgent.id });
     }
 
+    if (req.action === 'saveContract') {
+      var cl = byId(db.listings, req.id);
+      if (cl) { cl.contract = String(req.contract || ''); cl.updatedAt = now; }
+    }
+
     if (req.action === 'saveSettings') {
       db.settings = { hidden: (req.settings || {}).hidden || [], regions: (req.settings || {}).regions || [] };
       result = db.settings;
@@ -582,6 +587,7 @@
       visitLine = '<div class="visitsum">' + ratingHtml(avgRating(visits)) +
         '<span>' + esc(words.join(' · ') || '임장 ' + visits.length + '회') + '</span></div>';
     }
+    if (status === '계약') visitLine += '<div class="visitsum"><span>' + esc(contractSummary(l)) + '</span></div>';
     return '<a class="card item" href="#view/' + esc(l.id) + '">' +
       '<div class="row"><span class="name">' + esc(titleOf(l)) + '</span>' +
       '<span class="badge s-' + esc(status) + '">' + esc(status) + '</span></div>' +
@@ -734,6 +740,16 @@
         (pi.level === 'none' ? '<p class="hint">언제 가는지 적어 두면 임장 탭에 날짜순으로 모여요.</p>' : '') + '</div>';
     }
 
+    var contractCard = '';
+    if (status === '계약') {
+      var cp = contractProgress(contractOf(l));
+      contractCard = '<a class="card item contractcard" href="#contract/' + esc(id) + '">' +
+        '<div class="row"><h2 style="margin:0">계약 준비</h2><span class="textlink">체크리스트 →</span></div>' +
+        '<div class="progress"><i style="width:' + (cp.total ? Math.round(cp.done / cp.total * 100) : 0) + '%"></i></div>' +
+        '<div class="meta">' + esc(cp.done === cp.total ? '모두 끝냈어요.' : [cp.done + '/' + cp.total + ' 완료',
+          contractOf(l).balanceDate && '잔금 ' + planInfo(contractOf(l).balanceDate).text, '다음: ' + cp.next].filter(Boolean).join(' · ')) + '</div></a>';
+    }
+
     var visitCards = visits.map(function (v) {
       var when = planInfo(v.visitedAt).when;
       var notes = [v.pros && '장점: ' + v.pros, v.cons && '단점: ' + v.cons, v.memo].filter(Boolean);
@@ -761,7 +777,7 @@
       '<div class="chips" id="status-chips" aria-label="상태">' + STATUSES.map(function (s) {
         return '<button type="button" class="chip' + (status === s ? ' on' : '') + '" data-status="' + s + '"' + (status === s ? ' aria-pressed="true"' : '') + '>' + s + '</button>';
       }).join('') + '</div>' +
-      planCard +
+      planCard + contractCard +
       (facts || l.features ? '<div class="card">' + (facts ? '<div class="facts">' + facts + '</div>' : '') +
         (l.features ? '<p class="features">' + esc(l.features) + '</p>' : '') + '</div>' : '') +
       '<div class="acts n' + actions.length + '">' + actions.join('') + '</div>' +
@@ -934,6 +950,189 @@
         }).catch(handleError);
       });
     }
+  }
+
+  /* ---------- 계약 준비 (타임라인·체크리스트) ---------- */
+
+  // [키, 할 일, 설명, 링크, { loan: 전세대출 받을 때만 }]
+  var CONTRACT_STEPS = [
+    { key: 'before', title: '계약 전', hint: '가계약금 보내기 전에', items: [
+      ['b_registry', '등기부등본 떼서 확인', '소유자가 집주인과 같은지, 근저당·가압류·신탁이 있는지 봐요. 근저당과 보증금을 합쳐 집값의 70%를 넘으면 조심하라고들 해요.', 'https://www.iros.go.kr'],
+      ['b_price', '매매 시세와 전세가율 확인', '같은 단지 실거래가로 매매가를 확인하고, 보증금이 그중 몇 %인지 봐요.', 'https://rt.molit.go.kr'],
+      ['b_building', '건축물대장 확인', '위반건축물이 아닌지, 주거용인지 확인해요. 위반건축물이면 대출과 보증보험이 막힐 수 있어요.', 'https://www.gov.kr'],
+      ['b_insurance', '전세보증보험 가입 가능 여부 확인', '이 집이 HUG 등 보증기관의 가입 조건을 채우는지 미리 물어봐요.', 'https://www.khug.or.kr'],
+      ['b_loan', '은행에 전세대출 사전 상담', '한도·금리, 이 집으로 대출이 되는지, 필요한 서류를 물어봐요.', '', { loan: 1 }],
+      ['b_agent', '중개사무소 등록 여부 확인', '등록된 공인중개사인지 브이월드나 구청에서 확인해요.', 'https://www.vworld.kr']
+    ] },
+    { key: 'contract', title: '계약하는 날', hint: '계약서 쓰는 날', items: [
+      ['c_registry', '계약 직전 등기부 다시 떼기', '그사이 근저당 같은 권리가 새로 잡히지 않았는지 봐요.', 'https://www.iros.go.kr'],
+      ['c_identity', '집주인 신분증 확인', '등기부의 소유자와 같은 사람인지 봐요. 대리인이면 위임장과 인감증명서를, 공동명의면 모두의 동의를 받아요.'],
+      ['c_tax', '집주인 납세증명서 보기', '집주인은 계약할 때 국세·지방세 납세증명서를 보여 줘야 해요. 체납이 있으면 보증금보다 세금이 먼저 나갈 수 있어요.'],
+      ['c_terms', '특약 넣기', '예: 잔금 다음 날까지 근저당 등 권리 변동 금지 · 전세대출이나 보증보험이 안 되면 계약 해제와 계약금 반환 · 고쳐 주기로 한 곳.'],
+      ['c_account', '계약금은 집주인 명의 계좌로', '계좌 주인이 등기부의 소유자와 같은지 확인하고 보내요.'],
+      ['c_paper', '계약서와 확인설명서 챙기기', '도장 찍은 계약서 원본과 중개대상물 확인·설명서를 받아요.']
+    ] },
+    { key: 'after', title: '잔금 전까지', hint: '계약 후 ~ 잔금 전', items: [
+      ['a_report', '전월세 신고', '보증금 6천만 원 또는 월세 30만 원을 넘으면 계약일부터 30일 안에 신고해야 해요. 신고하면 확정일자도 함께 받아져요.', 'https://rtms.molit.go.kr', { due: 30 }],
+      ['a_fixed', '확정일자 확인', '신고를 했으면 이미 받아져 있어요. 아니면 주민센터나 인터넷등기소에서 받아요.'],
+      ['a_loan', '전세대출 신청', '심사에 시간이 걸리니 계약서가 나오면 바로 신청해요.', '', { loan: 1 }],
+      ['a_insurance', '전세보증보험 신청', '신청 시기와 서류는 보증기관마다 달라요. 잔금 전에 신청할 수 있는지 확인해요.', 'https://www.khug.or.kr'],
+      ['a_current', '지금 집 정리 일정 맞추기', '지금 사는 집 보증금 돌려받는 날과 이삿날을 맞춰요.'],
+      ['a_move', '이사업체·입주청소 예약', '잔금일에 맞춰 예약해요.'],
+      ['a_owner', '집주인·관리사무소와 잔금일 약속', '관리비 정산, 열쇠·현관 비밀번호 받을 시간을 정해요.']
+    ] },
+    { key: 'balance', title: '잔금·이삿날', hint: '잔금 치르고 들어가는 날', items: [
+      ['d_registry', '잔금 보내기 전 등기부 마지막 확인', '당일 아침에 다시 떼서 바뀐 게 없는지 봐요.', 'https://www.iros.go.kr'],
+      ['d_photo', '집 상태 사진 찍기', '흠집·파손·옵션 상태를 찍어 두면 나갈 때 원상복구 다툼을 막을 수 있어요.'],
+      ['d_pay', '잔금 보내고 영수증 받기', '집주인 명의 계좌로 보내요.'],
+      ['d_movein', '전입신고 (당일)', '보증금을 지킬 힘(대항력)은 전입신고 다음 날 0시부터 생겨요. 정부24에서도 할 수 있어요.', 'https://www.gov.kr'],
+      ['d_bills', '관리비·공과금 정산, 열쇠 받기', '전 세입자 몫까지 정산됐는지 확인해요.'],
+      ['d_fee', '중개보수 내고 현금영수증 받기', '법정 상한 요율 안인지 확인해요.']
+    ] },
+    { key: 'later', title: '입주 후', hint: '살면서', items: [
+      ['l_insurance', '보증보험 가입 완료 확인', '보증서(증권)를 받았는지 확인해요.'],
+      ['l_docs', '서류 보관', '계약서·영수증·확정일자 서류를 사진으로도 남겨 둬요.'],
+      ['l_renew', '만기 알림 정하기', '연장하거나 나갈 거면 만기 6개월 전부터 2개월 전 사이에 집주인에게 알려야 해요.']
+    ] }
+  ];
+
+  function contractOf(l) {
+    var c = {};
+    try { c = JSON.parse(l.contract || '{}') || {}; } catch (e) { c = {}; }
+    return {
+      checks: c.checks && typeof c.checks === 'object' ? c.checks : {},
+      contractDate: c.contractDate || '', balanceDate: c.balanceDate || '',
+      loan: c.loan !== false, memo: c.memo || ''
+    };
+  }
+
+  function contractItems(c, step) {
+    return step.items.filter(function (it) { return c.loan || !(it[4] && it[4].loan); });
+  }
+
+  /** { done, total, next: 다음 할 일 이름, phase: 지금 단계 키 } */
+  function contractProgress(c) {
+    var done = 0, total = 0, next = '', phase = '';
+    CONTRACT_STEPS.forEach(function (s) {
+      contractItems(c, s).forEach(function (it) {
+        total++;
+        if (c.checks[it[0]]) done++;
+        else if (!next) { next = it[1]; phase = s.key; }
+      });
+    });
+    return { done: done, total: total, next: next, phase: phase };
+  }
+
+  function addDays(date, n) {
+    var m = String(date).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return '';
+    var d = new Date(+m[1], +m[2] - 1, +m[3] + n);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  /** 단계 옆에 붙는 날짜·D-day */
+  function stepTiming(step, c) {
+    if (step.key === 'before') return c.contractDate ? '계약 ' + planInfo(c.contractDate).text : step.hint;
+    if (step.key === 'contract') return c.contractDate ? planInfo(c.contractDate).when + ' · ' + planInfo(c.contractDate).text : step.hint;
+    if (step.key === 'after') return c.balanceDate ? '잔금 ' + planInfo(c.balanceDate).text : step.hint;
+    if (step.key === 'balance') return c.balanceDate ? planInfo(c.balanceDate).when + ' · ' + planInfo(c.balanceDate).text : step.hint;
+    return step.hint;
+  }
+
+  /** 목록 카드·매물 보기에 쓰는 한 줄 요약 */
+  function contractSummary(l) {
+    var c = contractOf(l);
+    var p = contractProgress(c);
+    return '계약 준비 ' + p.done + '/' + p.total + (c.balanceDate ? ' · 잔금 ' + planInfo(c.balanceDate).text : '');
+  }
+
+  function renderContract(id) {
+    var l = byId(state.listings, id);
+    if (!l) { location.hash = ''; return; }
+    var c = contractOf(l);
+    var back = '#view/' + encodeURIComponent(id);
+
+    var steps = CONTRACT_STEPS.map(function (s, si) {
+      return '<li class="step" data-step="' + s.key + '"><span class="dot" aria-hidden="true">' + (si + 1) + '</span>' +
+        '<div class="card"><div class="stephead"><h2>' + esc(s.title) + '</h2><span class="steptime" data-time="' + s.key + '"></span></div>' +
+        s.items.map(function (it) {
+          var o = it[4] || {};
+          return '<label class="citem"' + (o.loan ? ' data-loan="1"' : '') + '>' +
+            '<input type="checkbox" data-check="' + it[0] + '"' + (c.checks[it[0]] ? ' checked' : '') + '>' +
+            '<span class="ctext"><b>' + esc(it[1]) + '</b>' +
+            (o.due ? '<em class="due" data-due="' + o.due + '"></em>' : '') +
+            '<small>' + esc(it[2]) + '</small>' +
+            (it[3] ? '<a href="' + it[3] + '" target="_blank" rel="noopener">' + esc(it[3].replace(/^https:\/\/(www\.)?/, '')) + ' →</a>' : '') +
+            '</span></label>';
+        }).join('') + '</div></li>';
+    }).join('');
+
+    app.innerHTML =
+      header('계약 준비', back) +
+      '<div class="card">' +
+      '<div class="name">' + esc(titleOf(l)) + '</div><div class="meta">' + esc(priceText(l)) + '</div>' +
+      '<div class="grid" style="margin-top:12px">' +
+      '<label class="field"><span>계약일</span><input type="date" id="c-contract" value="' + esc(c.contractDate) + '"></label>' +
+      '<label class="field"><span>잔금·이삿날</span><input type="date" id="c-balance" value="' + esc(c.balanceDate) + '"></label></div>' +
+      '<label class="check" style="margin:0"><input type="checkbox" id="c-loan"' + (c.loan ? ' checked' : '') + '> 전세대출 받아요</label>' +
+      '<div class="progress" aria-hidden="true"><i id="c-bar"></i></div><p class="hint" id="c-progress"></p></div>' +
+      '<ol class="timeline" id="c-steps">' + steps + '</ol>' +
+      '<div class="card"><label class="field" style="margin:0"><span>계약 메모 (특약 내용, 집주인 연락처, 확인할 것)</span>' +
+      '<textarea id="c-memo" rows="4">' + esc(c.memo) + '</textarea></label></div>' +
+      '<p class="hint center">일반적인 순서예요. 제도와 조건은 바뀔 수 있으니 중개사·은행·보증기관에 꼭 확인하세요.</p>';
+
+    var box = document.getElementById('c-steps');
+
+    // 다시 그리지 않고 진행률·단계 표시만 바꿉니다 (입력 중인 칸이 초기화되지 않도록).
+    function refresh() {
+      var p = contractProgress(c);
+      document.getElementById('c-bar').style.width = (p.total ? Math.round(p.done / p.total * 100) : 0) + '%';
+      document.getElementById('c-progress').textContent = p.done === p.total ? '모두 끝냈어요. 새집에서 잘 살아요!' :
+        p.done + ' / ' + p.total + ' 완료 · 다음 할 일: ' + p.next;
+      box.classList.toggle('noloan', !c.loan);
+      CONTRACT_STEPS.forEach(function (s) {
+        var items = contractItems(c, s);
+        var left = items.filter(function (it) { return !c.checks[it[0]]; }).length;
+        var li = box.querySelector('[data-step="' + s.key + '"]');
+        li.classList.toggle('done', !left);
+        li.classList.toggle('now', s.key === p.phase);
+        li.querySelector('[data-time]').textContent = stepTiming(s, c) + (left && left < items.length ? ' · ' + left + '개 남음' : '');
+      });
+      box.querySelectorAll('[data-due]').forEach(function (el) {
+        var due = c.contractDate ? addDays(c.contractDate, +el.dataset.due) : '';
+        el.textContent = due ? '기한 ' + planInfo(due).when + ' · ' + planInfo(due).text : '';
+      });
+    }
+
+    var timer = null, chain = Promise.resolve(), warned = false;
+    function save(now) {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        var body = JSON.stringify(c);
+        // 저장 요청이 겹치지 않도록 차례로 보냅니다.
+        chain = chain.then(function () {
+          return api('saveContract', { id: id, contract: body }).then(function () { l.contract = body; });
+        }).catch(function (err) {
+          if (err.code === 'BAD_ACTION') {
+            if (!warned) toast('Code.gs를 새 버전으로 바꿔야 서버에 저장돼요.');
+            warned = true;
+          } else handleError(err);
+        });
+      }, now ? 0 : 500);
+    }
+
+    box.querySelectorAll('[data-check]').forEach(function (el) {
+      el.addEventListener('change', function () {
+        if (el.checked) c.checks[el.dataset.check] = 1; else delete c.checks[el.dataset.check];
+        refresh(); save();
+      });
+    });
+    [['c-contract', 'contractDate'], ['c-balance', 'balanceDate']].forEach(function (pair) {
+      document.getElementById(pair[0]).addEventListener('change', function (e) { c[pair[1]] = e.target.value; refresh(); save(true); });
+    });
+    document.getElementById('c-loan').addEventListener('change', function (e) { c.loan = e.target.checked; refresh(); save(true); });
+    document.getElementById('c-memo').addEventListener('change', function (e) { c.memo = e.target.value; save(true); });
+    refresh();
   }
 
   /* ---------- 화면: 임장 기록 ---------- */
@@ -1220,6 +1419,7 @@
     window.scrollTo(0, 0);
     if (parts[0] === 'new') renderListingForm(null);
     else if (parts[0] === 'view') renderView(parts[1]);
+    else if (parts[0] === 'contract') renderContract(parts[1]);
     else if (parts[0] === 'edit') renderListingForm(parts[1]);
     else if (parts[0] === 'visit') renderVisitForm(parts[1], parts[2]);
     else if (parts[0] === 'plans') renderPlans();

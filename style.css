@@ -292,6 +292,41 @@ h2.group { margin: 14px 0 8px; }
   font-size: 14px; z-index: 10; max-width: calc(100vw - 32px); text-align: center;
 }
 
+/* 계약 준비 */
+.progress { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 12px 0 0; }
+.progress i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 4px; transition: width .2s; }
+.contractcard .progress { margin: 10px 0 8px; }
+.textlink { font-size: 14px; color: var(--accent); }
+.timeline { list-style: none; margin: 0; padding: 0; }
+.step { position: relative; padding-left: 40px; }
+.step::before { content: ""; position: absolute; left: 13px; top: 30px; bottom: -12px; width: 2px; background: var(--border); }
+.step:last-child::before { display: none; }
+.step .dot {
+  position: absolute; left: 0; top: 14px; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--card); border: 2px solid var(--border); color: var(--muted);
+  font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+}
+.step.now .dot { border-color: var(--accent); color: var(--accent); }
+.step.done .dot { background: var(--accent); border-color: var(--accent); color: #fff; }
+.step.done::before { background: var(--accent); }
+.step.now .card { box-shadow: 0 0 0 2px var(--accent) inset; }
+.stephead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.stephead h2 { margin: 0; color: var(--text); font-size: 16px; }
+.step.done .stephead h2 { color: var(--muted); }
+.steptime { font-size: 13px; color: var(--muted); }
+.step.now .steptime { color: var(--accent); font-weight: 500; }
+.citem { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); cursor: pointer; }
+.stephead + .citem { border-top: 0; }
+.citem input { width: 22px; height: 22px; flex: none; margin: 1px 0 0; accent-color: var(--accent); }
+.ctext { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ctext b { font-weight: 500; }
+.ctext small { font-size: 13px; color: var(--muted); line-height: 1.5; }
+.ctext em { font-style: normal; font-size: 13px; font-weight: 500; color: var(--plan); }
+.ctext em:empty { display: none; }
+.ctext a { font-size: 13px; align-self: flex-start; padding: 4px 0; }
+.citem input:checked + .ctext b { color: var(--muted); text-decoration: line-through; }
+.noloan [data-loan] { display: none; }
+
 @media (max-width: 360px) {
   .grid { grid-template-columns: 1fr; }
   .keypad { grid-template-columns: repeat(3, 68px); }
